@@ -26,7 +26,7 @@ public sealed class AboutForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
-        ClientSize = new Size(456, 326);
+        ClientSize = new Size(456, 300);
         BackColor = UiEx.Surface;
         Font = UiEx.GetFont(9F);
 
@@ -97,19 +97,11 @@ public sealed class AboutForm : Form
         // 提示挂在窗体自己持有的 ToolTip 上，窗体关闭时一并释放。
         _tips.SetToolTip(configValue, "配置与日志所在目录：" + AppPaths.DataDirectory);
 
-        var publishCaption = UiEx.MakeLabel("首次发布", 9F, false, UiEx.TextMuted);
-        publishCaption.Location = new Point(PadX, 178);
-        publishCaption.Size = new Size(60, 22);
-
-        var publishValue = UiEx.MakeLabel(AppInfo.FirstPublish, 10F, true, UiEx.TextMain);
-        publishValue.Location = new Point(PadX + 60, 177);
-        publishValue.Size = new Size(contentWidth - 60, 22);
-
         var note = UiEx.MakeLabel(
             "支持 Cloudflare R2、阿里云 OSS、腾讯云 COS 与自建 S3 兼容存储。\r\n" +
             "免费开源的个人作品，与各云厂商无隶属关系；相关商标归其所有者所有。",
             8.5F, false, UiEx.TextMuted);
-        note.Location = new Point(PadX, 206);
+        note.Location = new Point(PadX, 178);
         note.Size = new Size(contentWidth, 40);
 
         var diag = UiEx.MakeButton("复制诊断信息", ButtonStyle.Normal, 118);
@@ -125,7 +117,6 @@ public sealed class AboutForm : Form
             logo, title, version, divider,
             authorCaption, authorValue,
             configCaption, configValue,
-            publishCaption, publishValue,
             note, diag, close,
         });
 

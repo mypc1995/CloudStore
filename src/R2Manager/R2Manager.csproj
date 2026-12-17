@@ -14,7 +14,7 @@
     <Description>Cloudflare R2 / 阿里云 OSS / 腾讯云 COS 存储桶可视化管理工具</Description>
     <Authors>mypc1995</Authors>
     <Company>mypc1995</Company>
-    <Copyright>作者 mypc1995 · 首发于吾爱破解 52pojie</Copyright>
+    <Copyright>作者 mypc1995</Copyright>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType>embedded</DebugType>

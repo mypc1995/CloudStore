@@ -21,8 +21,11 @@ param(
 
     [switch] $SelfContained = $true,
 
-    # 打包安装程序（需要本机装有 Inno Setup 6）
+    # 打包安装程序（需要本机装有 Inno Setup）
     [switch] $Installer,
+
+    # 指定 ISCC.exe 的位置；不填则自动查找
+    [string] $ISCC,
 
     [switch] $Run
 )
@@ -122,18 +125,34 @@ Write-Host '==> 已生成 使用说明.txt 与 SHA256.txt' -ForegroundColor Gree
 if ($Installer) {
     # 安装包用 Inno Setup 编译。找不到 ISCC 就明说，别静默跳过——
     # 免得以为出了安装包、其实没有。
-    $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
+    $iscc = $ISCC
 
-    if (-not (Test-Path $iscc)) {
-        $iscc = Get-ChildItem 'C:\Program Files*\Inno Setup 6\ISCC.exe' -ErrorAction SilentlyContinue |
-            Select-Object -First 1 -ExpandProperty FullName
+    if (-not $iscc) {
+        # 按常见安装位置找：用户级安装、Program Files（含 x86）、D 盘等盘符。
+        # 大版本号逐年变（6、7……），别写死某一个版本。
+        $candidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+        )
+
+        foreach ($drive in (Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) {
+            foreach ($version in @('7', '6')) {
+                $candidates += Join-Path $drive.Root "Program Files\Inno Setup $version\ISCC.exe"
+                $candidates += Join-Path $drive.Root "Program Files (x86)\Inno Setup $version\ISCC.exe"
+            }
+        }
+
+        $iscc = $candidates |
+            Where-Object { $_ -and (Test-Path $_) } |
+            Select-Object -First 1
     }
 
     if (-not $iscc) {
-        throw '未找到 Inno Setup 6（ISCC.exe）。请先安装：https://jrsoftware.org/isdl.php'
+        throw '未找到 Inno Setup（ISCC.exe）。请先安装：https://jrsoftware.org/isdl.php' +
+              '（装在非默认位置时，用 -ISCC "完整路径\ISCC.exe" 指定）'
     }
 
-    Write-Host '==> 编译安装程序 (Inno Setup)' -ForegroundColor Cyan
+    Write-Host "==> 编译安装程序 (Inno Setup：$iscc)" -ForegroundColor Cyan
 
     # 版本号从 Directory.Build.props 读，那是唯一来源；不在安装脚本里再手写一份。
     $propsFile = Join-Path $PSScriptRoot 'Directory.Build.props'

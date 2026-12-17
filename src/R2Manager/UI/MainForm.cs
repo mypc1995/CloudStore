@@ -740,7 +740,7 @@ public sealed class MainForm : Form
         {
             DisplayStyle = ToolStripItemDisplayStyle.Text,
             ForeColor = UiEx.Blue,
-            ToolTipText = "版本、作者与首发信息",
+            ToolTipText = "版本、作者与配置位置",
         };
         _statusAbout.Click += (_, _) => ShowAbout();
 

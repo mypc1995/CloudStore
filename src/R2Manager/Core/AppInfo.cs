@@ -3,7 +3,7 @@ using System.Reflection;
 namespace CloudStore.Core;
 
 /// <summary>
-/// 应用层面的固定信息（版本、作者、首发地）。
+/// 应用层面的固定信息（版本、作者）。
 /// 这些字符串只在「关于」窗口和窗口标题等少数几处用到，集中在这里避免各处写死不同值。
 /// </summary>
 public static class AppInfo
@@ -21,11 +21,8 @@ public static class AppInfo
     /// <summary>作者。</summary>
     public const string Author = "mypc1995";
 
-    /// <summary>首次发布的平台。</summary>
-    public const string FirstPublish = "吾爱破解 52pojie";
-
     /// <summary>状态栏 / 关于窗口用的署名串。</summary>
-    public const string Credits = $"作者 {Author} · 首发 {FirstPublish}";
+    public const string Credits = $"作者 {Author}";
 
     private static string ReadVersion()
     {

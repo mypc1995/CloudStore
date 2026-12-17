@@ -29,9 +29,9 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-AppPublisherURL=https://www.52pojie.cn/
-AppSupportURL=https://www.52pojie.cn/
-AppUpdatesURL=https://www.52pojie.cn/
+AppPublisherURL=https://github.com/mypc1995/CloudStore
+AppSupportURL=https://github.com/mypc1995/CloudStore/issues
+AppUpdatesURL=https://github.com/mypc1995/CloudStore/releases
 
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
