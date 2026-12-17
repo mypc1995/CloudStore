@@ -70,7 +70,7 @@ public sealed class MainForm : Form
     private CancellationTokenSource? _listCts;
     private CancellationTokenSource? _deleteCts;
     private PreviewForm? _previewForm;
-    private SplitContainer? _split;
+    private SplitHost? _split;
     private TransferPanel _transfersPanel = null!;
     private bool _needsRefresh;
 
@@ -112,6 +112,16 @@ public sealed class MainForm : Form
     private ToolStripButton _statusAbout = null!;
     private ContextMenuStrip _gridMenu = null!;
 
+    /// <summary>
+    /// 详情面板的悬浮提示。
+    /// <para>
+    /// 由窗体自己持有、随窗体一起释放。ToolTip 是 Component，不会被终结器回收，
+    /// 每 new 一次就留下一个原生窗口句柄；而且它内部拿控件当键，会一直攥着控件不放，
+    /// 所以它必须跟控件同生共死。
+    /// </para>
+    /// </summary>
+    private readonly ToolTip _tips = new() { AutoPopDelay = 200, InitialDelay = 150 };
+
     public MainForm()
     {
         _settings = SettingsStore.Load(out string? warning);
@@ -147,13 +157,11 @@ public sealed class MainForm : Form
 
     private void BuildUi()
     {
-        _split = new SplitContainer
+        _split = new SplitHost
         {
             Dock = DockStyle.Fill,
-            FixedPanel = FixedPanel.Panel2,
-            Orientation = Orientation.Vertical,
-            SplitterWidth = 8,
-            BackColor = UiEx.SurfaceAlt,
+            Panel1MinSize = 420,
+            Panel2MinSize = DetailWidth,
         };
 
         var status = BuildStatusStrip();
@@ -173,13 +181,20 @@ public sealed class MainForm : Form
         BuildDetailsPanel(_split.Panel2);
         BuildContextMenu();
 
-        _split.HandleCreated += (_, _) => ApplySplitterDistance();
+        // 分隔条位置等窗口铺开后再恢复（见 OnShown）。
         _split.SplitterMoved += (_, _) => _settings.SplitterDistance = _split.SplitterDistance;
 
         UpdateConnectionUi();
         UpdateActions();
     }
 
+    /// <summary>
+    /// 把上次的分隔条位置恢复到窗口上。
+    /// <para>
+    /// 必须在窗口铺开（拿到真实宽度）之后调用：窗口还没布局时，
+    /// 分隔条算不出合理位置，位置一错两栏就会挤在一起。
+    /// </para>
+    /// </summary>
     private void ApplySplitterDistance()
     {
         if (_split is null || _split.Width <= 0)
@@ -188,7 +203,15 @@ public sealed class MainForm : Form
         }
 
         int min = Math.Max(420, _split.Width - DetailWidth - 40);
-        _split.SplitterDistance = Math.Clamp(_settings.SplitterDistance, min, _split.Width - 120);
+        int max = _split.Width - 120;
+
+        if (max <= min)
+        {
+            // 窗口太窄，放不下「列表 + 详情」两栏，等下次布局再说。
+            return;
+        }
+
+        _split.SplitterDistance = Math.Clamp(_settings.SplitterDistance, min, max);
     }
 
     private Control BuildConnectionBar()
@@ -422,27 +445,65 @@ public sealed class MainForm : Form
         _summaryLabel.AutoSize = false;
         _summaryLabel.TextAlign = ContentAlignment.MiddleRight;
 
-        bar.Controls.AddRange(new Control[]
+        // 九个按钮一字排开，视觉上是一整片噪音。
+        // 用细竖线分成「上传 / 对象操作 / 危险操作 / 其它」四组，一眼能分清哪类操作归哪组。
+        Control[][] groups =
         {
-            uploadFile, uploadFolder, _btnDownload, _btnPreview, _btnRename,
-            _btnDelete, _btnCopy, _btnRefresh, btnCsv, _summaryLabel,
-        });
+            new Control[] { uploadFile, uploadFolder },
+            new Control[] { _btnDownload, _btnPreview, _btnRename, _btnCopy },
+            new Control[] { _btnDelete },
+            new Control[] { _btnRefresh, btnCsv },
+        };
+
+        var separators = new Panel[groups.Length - 1];
+
+        for (int i = 0; i < separators.Length; i++)
+        {
+            separators[i] = new Panel { Width = 1, Height = 20, BackColor = UiEx.Border };
+        }
+
+        var controls = new List<Control>();
+        foreach (Control[] group in groups)
+        {
+            controls.AddRange(group);
+        }
+
+        bar.Controls.AddRange(controls.ToArray());
+        bar.Controls.AddRange(separators);
+        bar.Controls.Add(_summaryLabel);
 
         void Position()
         {
+            const int gap = 8;
+            const int separatorGap = 10;
+
             int x = 14;
-            foreach (Control control in new Control[]
+
+            for (int g = 0; g < groups.Length; g++)
             {
-                uploadFile, uploadFolder, _btnDownload, _btnPreview, _btnRename,
-                _btnDelete, _btnCopy, _btnRefresh, btnCsv,
-            })
-            {
-                control.Location = new Point(x, 11);
-                x += control.Width + 8;
+                if (g > 0)
+                {
+                    x += separatorGap;
+                    separators[g - 1].Location = new Point(x, 17);
+                    x += 1 + separatorGap;
+                }
+
+                foreach (Control control in groups[g])
+                {
+                    control.Location = new Point(x, 11);
+                    x += control.Width + gap;
+                }
             }
 
-            _summaryLabel.Location = new Point(bar.ClientSize.Width - 14 - 330, 12);
-            _summaryLabel.Size = new Size(330, 30);
+            // 汇总文字放在最右边，但窗口不够宽时不能压到按钮上：
+            // 先算出按钮占了多少，剩下的宽度不够就整个隐藏
+            // （状态栏里本来就有「已加载 N 个对象 / M 个目录」，不重复占地方）。
+            int buttonsEnd = x;
+            int labelWidth = Math.Min(330, bar.ClientSize.Width - 14 - buttonsEnd - 8);
+
+            _summaryLabel.Visible = labelWidth >= 180;
+            _summaryLabel.Location = new Point(bar.ClientSize.Width - 14 - labelWidth, 12);
+            _summaryLabel.Size = new Size(Math.Max(0, labelWidth), 30);
         }
 
         bar.Resize += (_, _) => Position();
@@ -476,20 +537,44 @@ public sealed class MainForm : Form
             HeaderText = string.Empty,
             ImageLayout = DataGridViewImageCellLayout.Zoom,
             Resizable = DataGridViewTriState.False,
+            SortMode = DataGridViewColumnSortMode.NotSortable,
         });
 
         _grid.Columns.Add(Column("name", "名称", 360, false, fill: true));
-        _grid.Columns.Add(Column("size", "大小", 110, true));
-        _grid.Columns.Add(Column("type", "类型", 170, false));
-        _grid.Columns.Add(Column("date", "最后修改", 155, false));
-        _grid.Columns.Add(Column("etag", "ETag", 110, false));
-        _grid.Columns.Add(Column("class", "存储类别", 96, false));
+        _grid.Columns.Add(Column("size", "大小", 96, true));
+        _grid.Columns.Add(Column("type", "类型", 92, false));
+        _grid.Columns.Add(Column("date", "最后修改", 150, false));
+        _grid.Columns.Add(Column("etag", "ETag", 96, false));
+        _grid.Columns.Add(Column("class", "存储类别", 92, false));
+
+        // 隔行浅底色：对象一多，两行内容很容易串行，看着像错位。
+        _grid.CellPainting += OnCellPainting;
 
         host.Controls.Add(_grid);
         host.Controls.Add(_gridHint);
 
         _grid.RowCount = 0;
+        UpdateSortGlyphs();
         UpdateGridHint();
+    }
+
+    /// <summary>给普通行加斑马纹。选中行保留高亮底色，不参与斑马纹。</summary>
+    private void OnCellPainting(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.RowIndex >= _rows.Count)
+        {
+            return;
+        }
+
+        if (_grid.Rows[e.RowIndex].Selected)
+        {
+            return;
+        }
+
+        if (e.RowIndex % 2 == 1 && e.CellStyle is { } style)
+        {
+            style.BackColor = UiEx.SurfaceRowAlt;
+        }
     }
 
     private Label _gridHint = null!;
@@ -516,6 +601,17 @@ public sealed class MainForm : Form
         _gridHint.BringToFront();
     }
 
+    /// <summary>列表各列的原始表头文字（排序箭头会追加在后面，所以单独留一份底稿）。</summary>
+    private static readonly Dictionary<string, string> ColumnHeaders = new()
+    {
+        ["name"] = "名称",
+        ["size"] = "大小",
+        ["type"] = "类型",
+        ["date"] = "最后修改",
+        ["etag"] = "ETag",
+        ["class"] = "存储类别",
+    };
+
     private static DataGridViewTextBoxColumn Column(string name, string header, int width, bool rightAlign, bool fill = false)
     {
         return new DataGridViewTextBoxColumn
@@ -524,7 +620,9 @@ public sealed class MainForm : Form
             HeaderText = header,
             Width = width,
             MinimumWidth = 70,
-            SortMode = DataGridViewColumnSortMode.NotSortable,
+            // 排序由我们自己实现（目录优先 + 点击表头切换），
+            // 但 SortMode 不能是 NotSortable：那种模式下不允许显示排序箭头。
+            SortMode = DataGridViewColumnSortMode.Programmatic,
             AutoSizeMode = fill
                 ? DataGridViewAutoSizeColumnMode.Fill
                 : DataGridViewAutoSizeColumnMode.None,
@@ -547,11 +645,8 @@ public sealed class MainForm : Form
             Padding = new Padding(14, 12, 10, 12),
         };
 
-        _detailsHost.Paint += (_, e) =>
-        {
-            using var pen = new Pen(UiEx.Border);
-            e.Graphics.DrawRectangle(pen, 0, 0, _detailsHost.Width - 1, _detailsHost.Height - 1);
-        };
+        // 这里不再自己画一圈边框：分隔条本身就是两栏之间的界线，
+        // 再套一个框会变成两道线，看着像多了一层。
 
         host.Controls.Add(_detailsHost);
         RenderDetails();
@@ -762,12 +857,34 @@ public sealed class MainForm : Form
             0 => UiIcons.List.Images[UiIcons.For(row.IconKind)],
             1 => row.Display,
             2 => row.IsFolder ? string.Empty : Humanize.Bytes(row.Size),
-            3 => row.ContentType,
+            3 => row.IsFolder ? string.Empty : Humanize.FriendlyMime(row.ContentType),
             4 => row.IsFolder ? string.Empty : Humanize.Date(row.LastModified),
             5 => row.IsFolder ? string.Empty : Humanize.ETag(row.ETag),
             6 => row.StorageClass,
             _ => null,
         };
+    }
+
+    /// <summary>在表头上标出当前排序方向——以前点了表头能排序，但完全看不出按哪列排的。</summary>
+    private void UpdateSortGlyphs()
+    {
+        foreach (DataGridViewColumn column in _grid.Columns)
+        {
+            if (column.SortMode == DataGridViewColumnSortMode.NotSortable)
+            {
+                continue;
+            }
+
+            // 箭头直接跟在列名后面。
+            // 用控件自带的排序图标的话，图标会画在列的最右端，
+            // 名称列是自适应宽度（占了大半个表头），箭头就跑到很远的右边去了。
+            string baseText = ColumnHeaders.TryGetValue(column.Name, out string? text) ? text : column.HeaderText;
+            bool sorted = string.Equals(column.Name, _sortColumn, StringComparison.Ordinal);
+
+            column.HeaderText = sorted
+                ? baseText + (_sortAscending ? " ▲" : " ▼")
+                : baseText;
+        }
     }
 
     // ================================================================= 生命周期
@@ -788,8 +905,23 @@ public sealed class MainForm : Form
         }
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            // 悬浮提示是 Component，不会被终结器回收：
+            // 不显式释放的话，窗口关掉后还会留下一个原生窗口句柄。
+            _tips.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
     private async void OnShown(object? sender, EventArgs e)
     {
+        // 窗口这时候才有真实尺寸，才能安全地恢复分隔条位置。
+        ApplySplitterDistance();
+
         if (_settings.Warning is not null)
         {
             MessageBox.Show(this, _settings.Warning, "云存储管家",
@@ -905,7 +1037,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        SetPill("正在连接…", UiEx.Amber);
+        SetPill("正在连接…", UiEx.Amber, PillTone.Warn);
         SetStatus($"正在连接 {_settings.BucketName} @ {_settings.EndpointHost}…");
 
         _listCts?.Cancel();
@@ -922,7 +1054,7 @@ public sealed class MainForm : Form
             await _service.TestAsync(linkedCts.Token);
             TransferManager.Instance.MaxConcurrency = _settings.Concurrency;
 
-            SetPill("已连接", UiEx.Green);
+            SetPill("已连接", UiEx.Green, PillTone.Good);
             UpdateConnectionUi();
             UpdateGridHint();
 
@@ -934,7 +1066,7 @@ public sealed class MainForm : Form
 
             if (timedOut)
             {
-                SetPill("连接超时", UiEx.Red);
+                SetPill("连接超时", UiEx.Red, PillTone.Bad);
                 SetStatus($"连接 {_settings.EndpointHost} 超时（{ConnectTimeout.TotalSeconds:F0} 秒无响应）");
                 UpdateConnectionUi();
 
@@ -950,7 +1082,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            SetPill("连接失败", UiEx.Red);
+            SetPill("连接失败", UiEx.Red, PillTone.Bad);
             SetStatus("连接失败：" + ErrorInfo.Describe(ex));
             UpdateConnectionUi();
 
@@ -1162,6 +1294,7 @@ public sealed class MainForm : Form
         }
 
         RebuildRows();
+        UpdateSortGlyphs();
         UpdateSummary();
     }
 
@@ -1212,9 +1345,35 @@ public sealed class MainForm : Form
         _statusLabel.ForeColor = color ?? UiEx.TextMain;
     }
 
-    private void SetPill(string text, Color? dot = null)
+    /// <summary>连接状态胶囊的色调。</summary>
+    private enum PillTone
     {
-        _pill.SetStatus(text, dot);
+        Idle,
+        Good,
+        Warn,
+        Bad,
+    }
+
+    private void SetPill(string text, Color? dot = null, PillTone tone = PillTone.Idle)
+    {
+        switch (tone)
+        {
+            case PillTone.Good:
+                _pill.SetStatus(text, dot, UiEx.Green, Color.FromArgb(0xE7, 0xF6, 0xEE), Color.FromArgb(0xC3, 0xE8, 0xD6));
+                break;
+
+            case PillTone.Warn:
+                _pill.SetStatus(text, dot, UiEx.Amber, Color.FromArgb(0xFD, 0xF3, 0xE2), Color.FromArgb(0xF2, 0xDC, 0xB4));
+                break;
+
+            case PillTone.Bad:
+                _pill.SetStatus(text, dot, UiEx.Red, Color.FromArgb(0xFD, 0xEC, 0xEB), Color.FromArgb(0xF6, 0xCF, 0xCC));
+                break;
+
+            default:
+                _pill.SetStatus(text, dot);
+                break;
+        }
     }
 
     private void UpdateConnectionUi()
@@ -1240,14 +1399,18 @@ public sealed class MainForm : Form
 
     private void UpdateActions()
     {
-        bool hasSelection = SelectedRows.Count > 0;
-        bool single = SelectedRows.Count == 1;
+        // 选中的行只取一次。
+        // SelectedRows 每次都要遍历 DataGridView 的选中行并新建一个 List，
+        // 以前这里调用了四次，每次选中变化都要重复做四遍。
+        List<Row> selection = SelectedRows;
+        bool hasSelection = selection.Count > 0;
+        bool single = selection.Count == 1;
         bool connected = _service is not null && !_busy;
 
         _btnDownload.Enabled = connected && hasSelection;
         _btnPreview.Enabled = connected && hasSelection;
         _btnDelete.Enabled = connected && hasSelection;
-        _btnRename.Enabled = connected && single && !SelectedRows[0].IsFolder;
+        _btnRename.Enabled = connected && single && !selection[0].IsFolder;
         _btnCopy.Enabled = connected && hasSelection;
         _btnRefresh.Enabled = _service is not null && !_busy;
         _btnUp.Enabled = _prefix.Length > 0 && connected;
@@ -1275,6 +1438,10 @@ public sealed class MainForm : Form
             return;
         }
 
+        // 先把悬浮提示的关联清空：提示对象内部拿控件当键，不清的话
+        // 上一批已经释放的标签还会被它攥着，白白占着内存。
+        _tips.RemoveAll();
+
         foreach (Control control in _detailsHost.Controls.Cast<Control>().ToArray())
         {
             _detailsHost.Controls.Remove(control);
@@ -1296,7 +1463,7 @@ public sealed class MainForm : Form
         if (_service is null)
         {
             layout.Controls.Add(Title("连接"));
-            layout.Controls.Add(Body("还没有连接到 R2。\r\n\r\n在右上角「设置」中填写 Account ID、Access Key ID 与 Secret Access Key，即可开始管理对象。", 96));
+            layout.Controls.Add(Body("还没有连接到对象存储。\r\n\r\n在右上角「设置」中填写厂商、密钥与桶名，即可开始管理对象。", 96));
         }
         else if (selection.Count == 0)
         {
@@ -1304,9 +1471,10 @@ public sealed class MainForm : Form
             layout.Controls.Add(DetailLine("路径", _prefix.Length == 0 ? "/" : _prefix, mono: true));
             layout.Controls.Add(DetailLine("对象数", _pageObjects.Count.ToString(CultureInfo.InvariantCulture)));
             layout.Controls.Add(DetailLine("子目录", _pagePrefixes.Count.ToString(CultureInfo.InvariantCulture)));
-            layout.Controls.Add(DetailLine("合计大小", Humanize.Bytes(_pageObjects.Sum(o => o.Size))));
+            layout.Controls.Add(DetailLine("合计", Humanize.Bytes(_pageObjects.Sum(o => o.Size))));
+            layout.Controls.Add(Spacer(8));
             layout.Controls.Add(Body(
-                "提示：双击目录进入，双击文件预览；\r\n直接把文件或文件夹拖进窗口即可上传。\r\nCtrl+U 上传 · F5 刷新 · Delete 删除。", 84));
+                "双击目录进入，双击文件预览；\r\n把文件或文件夹拖进窗口即可上传。\r\nCtrl+U 上传 · F5 刷新 · Delete 删除。", 72));
         }
         else if (selection.Count == 1)
         {
@@ -1326,6 +1494,7 @@ public sealed class MainForm : Form
                 layout.Controls.Add(DetailLine("链接", _service.BuildPublicUrl(row.Key), mono: true));
             }
 
+            layout.Controls.Add(Spacer(6));
             layout.Controls.Add(BuildDetailButtons(row));
         }
         else
@@ -1336,11 +1505,21 @@ public sealed class MainForm : Form
             layout.Controls.Add(DetailLine("文件数", objects.Count.ToString(CultureInfo.InvariantCulture)));
             layout.Controls.Add(DetailLine("目录数", (selection.Count - objects.Count).ToString(CultureInfo.InvariantCulture)));
             layout.Controls.Add(DetailLine("合计大小", Humanize.Bytes(objects.Sum(r => r.Size))));
+            layout.Controls.Add(Spacer(8));
             layout.Controls.Add(Body("批量操作：下载、删除、复制链接。", 24));
         }
 
         _detailsHost.Controls.Add(layout);
     }
+
+    /// <summary>详情区里的空白间隔。</summary>
+    private static Control Spacer(int height) => new Panel
+    {
+        Width = DetailWidth - 28,
+        Height = height,
+        Margin = new Padding(0),
+        BackColor = Color.Transparent,
+    };
 
     private static Control Title(string text) => new SectionTitle(text) { Width = DetailWidth - 28 };
 
@@ -1350,34 +1529,29 @@ public sealed class MainForm : Form
         Width = DetailWidth - 28,
         Height = height,
         ForeColor = UiEx.TextMuted,
-        Font = new Font("Microsoft YaHei UI", 8.5F),
+        Font = UiEx.GetFont(8.5F),
         BackColor = Color.Transparent,
     };
 
     private const int DetailWidth = 330;
 
-    /// <summary>详情字段：上方是小标题，下方是可读性更好的值（长 Key 自动换行）。</summary>
-    private static Control DetailLine(string name, string value, bool mono = false)
+    /// <summary>
+    /// 详情字段：左边是字段名，右边是值。
+    /// <para>
+    /// 以前是「字段名在上、值在下」的竖排，一屏放不下几个字段，
+    /// 改成像表格一样的两列，字段名固定宽度，值占剩下的空间，扫读快得多。
+    /// </para>
+    /// </summary>
+    private Control DetailLine(string name, string value, bool mono = false)
     {
-        Font font = mono ? UiEx.MonoSmall : new Font("Microsoft YaHei UI", 9F);
+        const int NameWidth = 66;
         int width = DetailWidth - 28;
-        int lines = mono && value.Length > 34 ? 3 : 1;
 
         var panel = new Panel
         {
             Width = width,
-            Height = 18 + lines * 17 + 12,
-            Margin = new Padding(0, 0, 0, 6),
-            BackColor = Color.Transparent,
-        };
-
-        var nameLabel = new Label
-        {
-            Text = name,
-            Dock = DockStyle.Top,
-            Height = 17,
-            ForeColor = UiEx.TextMuted,
-            Font = new Font("Microsoft YaHei UI", 8.5F),
+            Height = 22,
+            Margin = new Padding(0, 0, 0, 2),
             BackColor = Color.Transparent,
         };
 
@@ -1386,18 +1560,37 @@ public sealed class MainForm : Form
             Text = value,
             Dock = DockStyle.Fill,
             ForeColor = UiEx.TextMain,
-            Font = font,
+            Font = mono ? UiEx.MonoSmall : UiEx.GetFont(9F),
             BackColor = Color.Transparent,
-            AutoEllipsis = !mono,
+            AutoEllipsis = true,
             UseMnemonic = false,
             Cursor = Cursors.IBeam,
+            TextAlign = ContentAlignment.MiddleLeft,
         };
+
+        var nameLabel = new Label
+        {
+            Text = name,
+            Dock = DockStyle.Left,
+            Width = NameWidth,
+            Height = 22,
+            ForeColor = UiEx.TextMuted,
+            Font = UiEx.GetFont(8.5F),
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+
+        // 加入顺序有讲究：WinForms 按加入顺序的逆序停靠控件，
+        // 所以先加 Fill 的值、再加 Left 的字段名，字段名才会先占左边那一条。
+        panel.Controls.Add(valueLabel);
+        panel.Controls.Add(nameLabel);
 
         valueLabel.DoubleClick += (_, _) =>
         {
             try
             {
                 Clipboard.SetText(value);
+                SetStatus("已复制：" + name, UiEx.Green);
             }
             catch (Exception ex)
             {
@@ -1405,13 +1598,11 @@ public sealed class MainForm : Form
             }
         };
 
-        if (mono && value.Length > 0)
+        if (value.Length > 0)
         {
-            new ToolTip().SetToolTip(valueLabel, $"{value}\r\n（双击可复制）");
+            // 长 Key / 长链接会被省略号截断，悬停给出完整内容。
+            _tips.SetToolTip(valueLabel, $"{value}\r\n（双击可复制）");
         }
-
-        panel.Controls.Add(valueLabel);
-        panel.Controls.Add(nameLabel);
 
         return panel;
     }
@@ -1425,7 +1616,7 @@ public sealed class MainForm : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = true,
-            Margin = new Padding(0, 14, 0, 0),
+            Margin = new Padding(0, 6, 0, 0),
         };
 
         if (!row.IsFolder)
@@ -1440,6 +1631,8 @@ public sealed class MainForm : Form
             panel.Controls.Add(download);
         }
 
+        // 这里不放「复制链接」：命令栏和右键菜单里都有，
+        // 详情面板宽度有限，三个按钮正好一行，四个就会换行。
         var copy = UiEx.MakeButton("复制 Key", ButtonStyle.Ghost, 86);
         copy.Click += (_, _) => CopyKey();
         panel.Controls.Add(copy);
@@ -1555,30 +1748,28 @@ public sealed class MainForm : Form
         ScanAndEnqueue(selected, _prefix + folderName + "/");
     }
 
-    private void ScanAndEnqueue(string root, string keyPrefix)
+    private async void ScanAndEnqueue(string root, string keyPrefix)
     {
         SetStatus("正在扫描本地文件夹…");
 
-        Task.Run(() => FolderScanner.Scan(root, keyPrefix, CancellationToken.None))
-            .ContinueWith(task => InvokeOnUi(() =>
+        try
+        {
+            // 目录扫描放到后台线程，扫完再回到 UI 线程入队。
+            var files = await Task.Run(() => FolderScanner.Scan(root, keyPrefix, CancellationToken.None));
+
+            if (files.Count == 0)
             {
-                if (task.IsFaulted)
-                {
-                    SetStatus("扫描失败", UiEx.Red);
-                    ErrorInfo.Report("扫描文件夹失败", task.Exception!.GetBaseException());
-                    return;
-                }
+                SetStatus("该文件夹内没有可上传的文件", UiEx.Amber);
+                return;
+            }
 
-                var files = task.Result;
-
-                if (files.Count == 0)
-                {
-                    SetStatus("该文件夹内没有可上传的文件", UiEx.Amber);
-                    return;
-                }
-
-                EnqueueUploads(files);
-            }), TaskScheduler.Default);
+            EnqueueUploads(files);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("扫描失败", UiEx.Red);
+            ErrorInfo.Report("扫描文件夹失败", ex);
+        }
     }
 
     private void EnqueueUploads(List<(string LocalPath, string Key)> files)
@@ -1607,7 +1798,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private void OnDragDrop(object? sender, DragEventArgs e)
+    private async void OnDragDrop(object? sender, DragEventArgs e)
     {
         if (_service is null || e.Data?.GetData(DataFormats.FileDrop) is not string[] paths)
         {
@@ -1615,18 +1806,40 @@ public sealed class MainForm : Form
         }
 
         var files = new List<(string LocalPath, string Key)>();
+        var folders = new List<(string Path, string KeyPrefix)>();
 
         foreach (string path in paths)
         {
             if (Directory.Exists(path))
             {
                 string name = new DirectoryInfo(path).Name;
-                files.AddRange(FolderScanner.Scan(path, _prefix + name + "/", CancellationToken.None));
+                folders.Add((path, _prefix + name + "/"));
             }
             else if (File.Exists(path))
             {
                 files.Add((path, _prefix + Path.GetFileName(path)));
             }
+        }
+
+        if (folders.Count > 0)
+        {
+            SetStatus("正在扫描拖入的文件夹…");
+
+            // 扫描要遍历整棵目录树，必须放到后台线程。
+            // 以前是在 UI 线程里同步扫的，目录一大窗口就白屏，看着像程序卡死。
+            var scanned = await Task.Run(() =>
+            {
+                var result = new List<(string LocalPath, string Key)>();
+
+                foreach ((string folder, string keyPrefix) in folders)
+                {
+                    result.AddRange(FolderScanner.Scan(folder, keyPrefix, CancellationToken.None));
+                }
+
+                return result;
+            });
+
+            files.AddRange(scanned);
         }
 
         if (files.Count > 0)
@@ -1816,44 +2029,49 @@ public sealed class MainForm : Form
             return;
         }
 
-        var keys = new List<string>();
-
-        foreach (Row row in rows)
-        {
-            if (row.IsFolder)
-            {
-                keys.AddRange(await CollectPrefixKeysAsync(row.Key));
-            }
-            else
-            {
-                keys.Add(row.Key);
-            }
-        }
-
-        keys = keys.Distinct(StringComparer.Ordinal).ToList();
-
-        if (keys.Count == 0)
-        {
-            SetStatus("没有可删除的对象", UiEx.Amber);
-            return;
-        }
-
+        // 先建取消源：收集前缀下的对象可能要翻很多页（大桶里一个前缀下几万个对象很常见），
+        // 这一段以前写死 CancellationToken.None，状态栏的「取消」按下去没反应，只能干等。
+        _deleteCts?.Dispose();
         _deleteCts = new CancellationTokenSource();
-        _statusProgress.Visible = true;
-        _statusCancel.Visible = true;
-        _statusProgress.Minimum = 0;
-        _statusProgress.Maximum = Math.Max(1, keys.Count);
-        _statusProgress.Value = 0;
+        CancellationToken ct = _deleteCts.Token;
+
+        var keys = new List<string>();
 
         try
         {
+            foreach (Row row in rows)
+            {
+                if (row.IsFolder)
+                {
+                    keys.AddRange(await CollectPrefixKeysAsync(row.Key, ct));
+                }
+                else
+                {
+                    keys.Add(row.Key);
+                }
+            }
+
+            keys = keys.Distinct(StringComparer.Ordinal).ToList();
+
+            if (keys.Count == 0)
+            {
+                SetStatus("没有可删除的对象", UiEx.Amber);
+                return;
+            }
+
+            _statusProgress.Visible = true;
+            _statusCancel.Visible = true;
+            _statusProgress.Minimum = 0;
+            _statusProgress.Maximum = Math.Max(1, keys.Count);
+            _statusProgress.Value = 0;
+
             var progress = new Progress<int>(done =>
             {
                 _statusProgress.Value = Math.Clamp(done, 0, keys.Count);
                 _statusLabel.Text = $"正在删除 {done} / {keys.Count}…";
             });
 
-            DeleteSummary summary = await _service.DeleteAsync(keys, progress, _deleteCts.Token);
+            DeleteSummary summary = await _service.DeleteAsync(keys, progress, ct);
 
             if (summary.Errors.Count == 0)
             {
@@ -1888,15 +2106,17 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task<List<string>> CollectPrefixKeysAsync(string prefix)
+    private async Task<List<string>> CollectPrefixKeysAsync(string prefix, CancellationToken ct)
     {
         var keys = new List<string>();
         string? token = null;
 
         do
         {
+            ct.ThrowIfCancellationRequested();
+
             ListObjectsPage page = await _service!
-                .ListAsync(prefix, token, 1000, CancellationToken.None, useDelimiter: false);
+                .ListAsync(prefix, token, 1000, ct, useDelimiter: false);
 
             keys.AddRange(page.Objects.Select(o => o.Key));
             token = page.NextContinuationToken;
@@ -2124,29 +2344,5 @@ public sealed class MainForm : Form
                 CopySelection();
                 break;
         }
-    }
-
-    private void InvokeOnUi(Action action)
-    {
-        if (IsDisposed || Disposing)
-        {
-            return;
-        }
-
-        if (InvokeRequired)
-        {
-            try
-            {
-                BeginInvoke(action);
-            }
-            catch (ObjectDisposedException)
-            {
-                // 窗口已关闭
-            }
-
-            return;
-        }
-
-        action();
     }
 }

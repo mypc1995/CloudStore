@@ -214,15 +214,21 @@ public sealed class StorageService : IDisposable
             try
             {
                 DeleteObjectsResponse response = await _client.DeleteObjectsAsync(request, ct).ConfigureAwait(false);
-                deleted += batch.Length;
+
+                int failed = 0;
 
                 if (response.DeleteErrors is not null)
                 {
                     foreach (var error in response.DeleteErrors)
                     {
                         errors.Add($"{error.Key}：{error.Message}");
+                        failed++;
                     }
                 }
+
+                // Quiet 模式下响应只带失败项，成功数 = 本批数 − 失败数。
+                // 以前直接按本批数累加，部分失败时会多报删除数量。
+                deleted += batch.Length - failed;
 
                 progress?.Report(deleted);
             }

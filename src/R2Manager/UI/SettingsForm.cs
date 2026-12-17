@@ -90,7 +90,7 @@ public sealed class SettingsForm : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         BackColor = UiEx.Surface;
-        Font = new Font("Microsoft YaHei UI", 9F);
+        Font = UiEx.GetFont(9F);
 
         if (UiEx.AppIcon() is { } dialogIcon)
         {
@@ -134,6 +134,18 @@ public sealed class SettingsForm : Form
         {
             // 图标问题不影响使用
         }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            // ToolTip 是 Component，不会被终结器回收：
+            // 不显式释放的话，每开一次设置窗就永久留下一个原生窗口句柄。
+            _tips.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 
     private void BuildUi()
@@ -281,7 +293,7 @@ public sealed class SettingsForm : Form
             Location = new Point(20, 10),
             Size = new Size(560, 34),
             ForeColor = UiEx.TextMuted,
-            Font = new Font("Microsoft YaHei UI", 8.5F),
+            Font = UiEx.GetFont(8.5F),
             AutoEllipsis = true,
         };
 
@@ -328,8 +340,9 @@ public sealed class SettingsForm : Form
         PositionFooter();
 
         // 状态文字可能比可视区域长，悬停给出完整内容。
-        var statusTip = new ToolTip { AutoPopDelay = 200, InitialDelay = 150 };
-        _status.MouseEnter += (_, _) => statusTip.SetToolTip(_status, _status.Text);
+        // 用窗体自己持有的 ToolTip：它跟窗体同生共死，
+        // 不会每开一次设置窗就漏一个原生窗口句柄。
+        _status.MouseEnter += (_, _) => _tips.SetToolTip(_status, _status.Text);
 
         Controls.Add(body);
         Controls.Add(footer);
@@ -423,7 +436,7 @@ public sealed class SettingsForm : Form
             Dock = DockStyle.Top,
             Height = CaptionHeight,
             ForeColor = UiEx.TextMuted,
-            Font = new Font("Microsoft YaHei UI", 8.5F),
+            Font = UiEx.GetFont(8.5F),
             TextAlign = ContentAlignment.MiddleLeft,
             BackColor = Color.Transparent,
         };
@@ -830,7 +843,7 @@ public sealed class RenameDialog : Form
         ShowInTaskbar = false;
         ClientSize = new Size(460, 156);
         BackColor = UiEx.Surface;
-        Font = new Font("Microsoft YaHei UI", 9F);
+        Font = UiEx.GetFont(9F);
 
         if (UiEx.AppIcon() is { } renameIcon)
         {

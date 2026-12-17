@@ -213,6 +213,99 @@ public static class Humanize
                !contentType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// MIME → 给人看的短名。
+    /// <para>
+    /// 列表里一列全是 "application/vnd.openxmlformats-officedocument…" 这种长串，
+    /// 既占地方又扫不出信息。换成短名后一眼能看出是图片还是文档。
+    /// 详情面板仍显示完整 MIME（那里就是要给技术看的）。
+    /// </para>
+    /// </summary>
+    public static string FriendlyMime(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType))
+        {
+            return "-";
+        }
+
+        return contentType.Trim().ToLowerInvariant() switch
+        {
+            "application/json" => "JSON",
+            "application/xml" => "XML",
+            "application/javascript" => "JS",
+            "application/x-yaml" or "application/yaml" => "YAML",
+            "application/sql" => "SQL",
+            "application/pdf" => "PDF",
+            "application/zip" => "ZIP",
+            "application/gzip" => "GZIP",
+            "application/x-7z-compressed" => "7Z",
+            "application/x-rar-compressed" or "application/vnd.rar" => "RAR",
+            "application/x-tar" => "TAR",
+            "application/octet-stream" => "二进制",
+            "application/msword" => "DOC",
+            "application/vnd.msword" => "DOC",
+            "application/vnd.ms-excel" => "XLS",
+            "application/vnd.ms-powerpoint" => "PPT",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "DOCX",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "XLSX",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "PPTX",
+            "application/vnd.android.package-archive" => "APK",
+            "application/vnd.microsoft.portable-executable" => "EXE",
+            "application/x-msdownload" => "EXE",
+            "application/x-msi" => "MSI",
+            "application/x-iso9660-image" => "ISO",
+            "application/wasm" => "WASM",
+            "text/plain" => "文本",
+            "text/markdown" => "Markdown",
+            "text/html" => "HTML",
+            "text/css" => "CSS",
+            "text/csv" => "CSV",
+            "text/javascript" => "JS",
+            "text/xml" => "XML",
+            "text/yaml" => "YAML",
+            "image/png" => "PNG",
+            "image/jpeg" or "image/jpg" => "JPG",
+            "image/gif" => "GIF",
+            "image/webp" => "WebP",
+            "image/bmp" => "BMP",
+            "image/x-icon" or "image/vnd.microsoft.icon" => "ICO",
+            "image/svg+xml" => "SVG",
+            "image/heic" => "HEIC",
+            "image/avif" => "AVIF",
+            "image/tiff" => "TIFF",
+            "video/mp4" => "MP4",
+            "video/quicktime" => "MOV",
+            "video/x-matroska" => "MKV",
+            "video/x-msvideo" => "AVI",
+            "video/webm" => "WebM",
+            "audio/mpeg" => "MP3",
+            "audio/wav" => "WAV",
+            "audio/flac" => "FLAC",
+            "audio/ogg" => "OGG",
+            "audio/mp4" => "M4A",
+            "font/ttf" => "TTF",
+            "font/otf" => "OTF",
+            "font/woff" => "WOFF",
+            "font/woff2" => "WOFF2",
+            _ => ShortMime(contentType),
+        };
+    }
+
+    /// <summary>认不出的类型：去掉参数，只留子类型名。</summary>
+    private static string ShortMime(string contentType)
+    {
+        string mime = contentType.Split(';')[0].Trim();
+        int slash = mime.IndexOf('/');
+
+        if (slash < 0)
+        {
+            return mime;
+        }
+
+        string sub = mime[(slash + 1)..].Trim();
+        return sub.Length == 0 ? mime : sub;
+    }
+
     private static readonly char[] InvalidChars =
         Path.GetInvalidFileNameChars().Concat(new[] { '<', '>', ':', '"', '/', '\\', '|', '?', '*' }).Distinct().ToArray();
 

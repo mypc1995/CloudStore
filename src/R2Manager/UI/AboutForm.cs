@@ -13,6 +13,9 @@ public sealed class AboutForm : Form
 {
     private readonly StorageSettings? _settings;
 
+    /// <summary>提示与窗体同生共死：ToolTip 不会被终结器回收，不释放就留下原生句柄。</summary>
+    private readonly ToolTip _tips = new() { AutoPopDelay = 200, InitialDelay = 150 };
+
     public AboutForm(StorageSettings? settings = null)
     {
         _settings = settings;
@@ -25,7 +28,7 @@ public sealed class AboutForm : Form
         ShowInTaskbar = false;
         ClientSize = new Size(456, 326);
         BackColor = UiEx.Surface;
-        Font = new Font("Microsoft YaHei UI", 9F);
+        Font = UiEx.GetFont(9F);
 
         if (UiEx.AppIcon() is { } aboutIcon)
         {
@@ -91,8 +94,8 @@ public sealed class AboutForm : Form
         configValue.Size = new Size(contentWidth - 60, 22);
         configValue.AutoEllipsis = true;
 
-        var pathTip = new ToolTip { AutoPopDelay = 200, InitialDelay = 150 };
-        pathTip.SetToolTip(configValue, "配置与日志所在目录：" + AppPaths.DataDirectory);
+        // 提示挂在窗体自己持有的 ToolTip 上，窗体关闭时一并释放。
+        _tips.SetToolTip(configValue, "配置与日志所在目录：" + AppPaths.DataDirectory);
 
         var publishCaption = UiEx.MakeLabel("首次发布", 9F, false, UiEx.TextMuted);
         publishCaption.Location = new Point(PadX, 178);
@@ -184,5 +187,15 @@ public sealed class AboutForm : Form
         {
             // 图标问题不影响使用
         }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _tips.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 }

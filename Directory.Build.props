@@ -11,7 +11,7 @@
     所以 csproj 里不能再写 <Version>，否则会把这里的值盖掉。
   -->
   <PropertyGroup>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
   </PropertyGroup>
 
 </Project>

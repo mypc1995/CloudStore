@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -28,13 +29,46 @@ internal static class UiEx
     public static readonly Color Surface = Color.White;
     public static readonly Color SurfaceAlt = Color.FromArgb(0xF6, 0xF7, 0xF9);
     public static readonly Color SurfaceSunken = Color.FromArgb(0xFA, 0xFB, 0xFC);
+
+    /// <summary>列表的隔行底色。比 SurfaceSunken 再明显一点，长列表才看得出行。</summary>
+    public static readonly Color SurfaceRowAlt = Color.FromArgb(0xF6, 0xF8, 0xFA);
+
     public static readonly Color Border = Color.FromArgb(0xE1, 0xE5, 0xEA);
+
+    /// <summary>两栏之间的分隔线，比 Border 深一档，看得清。</summary>
+    public static readonly Color Divider = Color.FromArgb(0xD5, 0xDA, 0xE0);
     public static readonly Color TextMain = Color.FromArgb(0x1F, 0x24, 0x2B);
     public static readonly Color TextMuted = Color.FromArgb(0x74, 0x7D, 0x87);
     public static readonly Color StatusIdle = Color.FromArgb(0xA3, 0xAB, 0xB4);
 
     public static Font MonoFont { get; } = new("Consolas", 10F);
     public static Font MonoSmall { get; } = new("Consolas", 9F);
+
+    /// <summary>
+    /// 共享字体缓存（键：字号 + 是否加粗）。
+    /// <para>
+    /// 控件被释放时并不会释放挂在它身上的 Font（实测确认），GDI+ 字体只能等
+    /// GC 终结器回收。项目里到处是「new Font(...)」——建一个控件造一个字体、
+    /// 重绘一次造一个字体，于是终结器队列被撑满、原生字体句柄反复创建销毁。
+    /// 按 (字号, 加粗) 缓存一份全进程复用即可，渲染结果完全一致。
+    /// </para>
+    /// </summary>
+    private static readonly Dictionary<(float Size, bool Bold), Font> FontCache = new();
+
+    public static Font GetFont(float size, bool bold = false)
+    {
+        lock (FontCache)
+        {
+            if (FontCache.TryGetValue((size, bold), out Font? cached))
+            {
+                return cached;
+            }
+
+            var font = new Font("Microsoft YaHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular);
+            FontCache[(size, bold)] = font;
+            return font;
+        }
+    }
 
     /// <summary>圆角矩形路径，供按钮 / 状态胶囊 / 进度条共用。</summary>
     public static GraphicsPath RoundedPath(Rectangle rect, int radius)
@@ -185,24 +219,10 @@ internal static class UiEx
         }
 
         int count = BitConverter.ToUInt16(bytes, 4);
-        int best = -1;
-        int bestSize = int.MaxValue;
-
-        for (int i = 0; i < count; i++)
-        {
-            int o = 6 + i * 16;
-            int w = bytes[o] == 0 ? 256 : bytes[o];
-
-            if (w < bestSize)
-            {
-                bestSize = w;
-                best = i;
-            }
-        }
 
         // 取「不小于目标尺寸的最小一帧」，避免放大；没有就退回最小帧
-        best = -1;
-        bestSize = int.MaxValue;
+        int best = -1;
+        int bestSize = int.MaxValue;
         for (int i = 0; i < count; i++)
         {
             int o = 6 + i * 16;
@@ -341,21 +361,52 @@ internal static class UiEx
         }
 
         var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        var row = new byte[stride];
 
-        for (int y = 0; y < height; y++)
+        // 直接整行拷贝到位图内存里。
+        // 以前是逐像素 SetPixel：一张 256x256 的图标要调 6 万多次 GDI+，
+        // 光是启动时取一次大图标就要几十毫秒，还把像素格式转换的活儿也干了两遍。
+        // 这里改成 LockBits 一次写完：ico 的 DIB 是自底向上的，
+        // 目标位图自顶向下，所以源行要倒着取。
+        System.Drawing.Imaging.BitmapData? bits = null;
+
+        try
         {
-            int src = baseOffset + (height - 1 - y) * stride;
-            Array.Copy(data, src, row, 0, stride);
+            bits = bitmap.LockBits(
+                new Rectangle(0, 0, width, height),
+                System.Drawing.Imaging.ImageLockMode.WriteOnly,
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
 
-            for (int x = 0; x < width; x++)
+            try
             {
-                byte b = row[x * 4 + 0];
-                byte g = row[x * 4 + 1];
-                byte r = row[x * 4 + 2];
-                byte a = row[x * 4 + 3];
-                bitmap.SetPixel(x, y, Color.FromArgb(a, r, g, b));
+                byte[]? row = bits.Stride == stride ? null : new byte[stride];
+
+                for (int y = 0; y < height; y++)
+                {
+                    int src = baseOffset + (height - 1 - y) * stride;
+                    IntPtr dst = (IntPtr)(bits.Scan0.ToInt64() + (long)y * bits.Stride);
+
+                    if (row is null)
+                    {
+                        Marshal.Copy(data, src, dst, stride);
+                    }
+                    else
+                    {
+                        // .NET 10 里 Marshal.Copy 的「数组→数组」五参重载已经没有了，
+                        // 数组之间整段拷贝用 Buffer.BlockCopy。
+                        Buffer.BlockCopy(data, src, row, 0, stride);
+                        Marshal.Copy(row, 0, dst, stride);
+                    }
+                }
             }
+            finally
+            {
+                bitmap.UnlockBits(bits);
+            }
+        }
+        catch (Exception)
+        {
+            bitmap.Dispose();
+            return null;
         }
 
         return bitmap;
@@ -376,7 +427,7 @@ internal static class UiEx
             Kind = style,
             Size = new Size(width, 32),
             Margin = new Padding(0, 0, 8, 0),
-            Font = new Font("Microsoft YaHei UI", 9F),
+            Font = GetFont(9F),
         };
     }
 
@@ -387,7 +438,7 @@ internal static class UiEx
             Text = text,
             AutoSize = false,
             ForeColor = color ?? TextMain,
-            Font = new Font("Microsoft YaHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
+            Font = GetFont(size, bold),
             BackColor = Color.Transparent,
             TextAlign = ContentAlignment.MiddleLeft,
         };
@@ -438,7 +489,7 @@ internal static class UiEx
         grid.ColumnHeadersDefaultCellStyle.ForeColor = TextMuted;
         grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = SurfaceAlt;
         grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = TextMuted;
-        grid.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular);
+        grid.ColumnHeadersDefaultCellStyle.Font = GetFont(9F);
         grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(4, 0, 4, 0);
         grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
 
@@ -446,7 +497,7 @@ internal static class UiEx
         grid.DefaultCellStyle.ForeColor = TextMain;
         grid.DefaultCellStyle.SelectionBackColor = AccentSoft;
         grid.DefaultCellStyle.SelectionForeColor = TextMain;
-        grid.DefaultCellStyle.Font = new Font("Microsoft YaHei UI", 9F);
+        grid.DefaultCellStyle.Font = GetFont(9F);
         grid.DefaultCellStyle.Padding = new Padding(4, 0, 4, 0);
         grid.DefaultCellStyle.WrapMode = DataGridViewTriState.False;
     }
@@ -471,21 +522,25 @@ internal static class UiEx
 internal sealed class StatusPill : Control
 {
     private Color _dotColor = UiEx.StatusIdle;
+    private Color _background = Color.FromArgb(0xF2, 0xF4, 0xF7);
+    private Color _border = Color.FromArgb(0xE4, 0xE8, 0xED);
 
     public StatusPill()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         BackColor = UiEx.Surface;
         ForeColor = UiEx.TextMuted;
-        Font = new Font("Microsoft YaHei UI", 9F);
+        Font = UiEx.GetFont(9F);
         Size = new Size(120, 26);
     }
 
-    public void SetStatus(string text, Color? dot = null, Color? textColor = null)
+    public void SetStatus(string text, Color? dot = null, Color? textColor = null, Color? background = null, Color? border = null)
     {
         Text = text;
         _dotColor = dot ?? UiEx.StatusIdle;
         ForeColor = textColor ?? UiEx.TextMuted;
+        _background = background ?? Color.FromArgb(0xF2, 0xF4, 0xF7);
+        _border = border ?? Color.FromArgb(0xE4, 0xE8, 0xED);
         Invalidate();
     }
 
@@ -500,8 +555,8 @@ internal sealed class StatusPill : Control
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
 
         using (GraphicsPath path = UiEx.RoundedPath(rect, Height / 2))
-        using (var background = new SolidBrush(Color.FromArgb(0xF2, 0xF4, 0xF7)))
-        using (var border = new Pen(Color.FromArgb(0xE4, 0xE8, 0xED)))
+        using (var background = new SolidBrush(_background))
+        using (var border = new Pen(_border))
         {
             g.FillPath(background, path);
             g.DrawPath(border, path);
@@ -537,7 +592,7 @@ internal sealed class SectionTitle : Label
         AutoSize = false;
         Height = 22;
         ForeColor = UiEx.TextMuted;
-        Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
+        Font = UiEx.GetFont(8.5F, bold: true);
         TextAlign = ContentAlignment.MiddleLeft;
         BackColor = Color.Transparent;
         Text = text;

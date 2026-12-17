@@ -180,7 +180,7 @@ public sealed class PreviewForm : Form
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = UiEx.TextMuted,
-            Font = new Font("Microsoft YaHei UI", 9.5F),
+            Font = UiEx.GetFont(9.5F),
             BackColor = UiEx.SurfaceSunken,
             Visible = false,
         };
@@ -192,7 +192,7 @@ public sealed class PreviewForm : Form
         _tabs = new TabControl
         {
             Dock = DockStyle.Fill,
-            Font = new Font("Microsoft YaHei UI", 9F),
+            Font = UiEx.GetFont(9F),
         };
 
         var contentPage = new TabPage("内容");
@@ -331,7 +331,14 @@ public sealed class PreviewForm : Form
             return;
         }
 
-        host.Controls.Clear();
+        // 换对象时要重建整块信息区。
+        // Controls.Clear() 只把控件摘下来，不会释放它们，连带每次新建的字体也一起留着，
+        // 于是翻几次对象后旧控件全成了孤儿。这里逐个移除并释放。
+        foreach (Control control in host.Controls.Cast<Control>().ToArray())
+        {
+            host.Controls.Remove(control);
+            control.Dispose();
+        }
 
         var layout = new FlowLayoutPanel
         {
@@ -389,7 +396,7 @@ public sealed class PreviewForm : Form
             Dock = DockStyle.Left,
             Width = 150,
             ForeColor = UiEx.TextMuted,
-            Font = new Font("Microsoft YaHei UI", 8.5F),
+            Font = UiEx.GetFont(8.5F),
             TextAlign = ContentAlignment.MiddleLeft,
         });
 
@@ -398,7 +405,7 @@ public sealed class PreviewForm : Form
             Text = value,
             Dock = DockStyle.Fill,
             ForeColor = UiEx.TextMain,
-            Font = new Font("Microsoft YaHei UI", 9F),
+            Font = UiEx.GetFont(9F),
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
         });

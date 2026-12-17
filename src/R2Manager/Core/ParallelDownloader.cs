@@ -39,7 +39,10 @@ public static class ParallelDownloader
             Directory.CreateDirectory(directory);
         }
 
-        string tempPath = fullPath + ".r2tmp";
+        // 临时文件名带唯一后缀：同一个目标路径可能被并发下载两次
+        // （队列里的任务 + 用户手动再下一次），固定名字会互相覆盖，
+        // 结果就是下载完的文件是坏的。
+        string tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
         try
         {

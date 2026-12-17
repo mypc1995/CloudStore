@@ -174,7 +174,7 @@ public static class ErrorInfo
                 builder.Append(DescribeS3(s3));
                 break;
             case AmazonServiceException ase:
-                builder.Append($"R2 返回错误：{ase.ErrorCode} {ase.StatusCode} {ase.Message}");
+                builder.Append($"对象存储返回错误：{ase.ErrorCode} {ase.StatusCode} {ase.Message}");
                 break;
             case HttpRequestException http:
                 builder.Append("网络请求失败：").Append(http.Message);
@@ -216,10 +216,11 @@ public static class ErrorInfo
             "EntityTooLarge" => "对象超过单次上传限制，已自动改用分片上传仍失败。",
             "InvalidPart" or "InvalidPartOrder" or "EntityTooSmall" => "分片数据不完整，请重试。",
             "SlowDown" => "请求过于频繁，SDK 已自动重试，仍失败请降低并发数。",
-            _ => "请检查凭据、桶名、网络与 R2 用量。",
+            _ => "请检查凭据、桶名、网络与服务用量。",
         };
 
-        return $"R2 返回错误：{code}（HTTP {(int)s3.StatusCode}）\r\n{hint}\r\n{s3.Message}";
+        // 文案里不写死「R2」：阿里云 OSS、腾讯云 COS、自建 MinIO 走的是同一段解释。
+        return $"对象存储返回错误：{code}（HTTP {(int)s3.StatusCode}）\r\n{hint}\r\n{s3.Message}";
     }
 
     public static void Report(string title, Exception ex, bool writeLog = true)

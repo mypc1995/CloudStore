@@ -255,24 +255,47 @@ public static class PreviewLoader
             };
         }
 
-        (string text, string encoding) = Decode(bytes);
+        (string text, string encodingName, Encoding encoding) = Decode(bytes);
 
-        int cut = Array.IndexOf(bytes, (byte)'\n', bytes.Length - 1);
         bool truncated = meta.ContentLength > bytes.Length;
-        if (truncated && cut > 0 && cut + 1 < bytes.Length)
-        {
-            text = text[..(cut + 1)] + Environment.NewLine + "...（内容过长，已截断）";
-        }
 
         return new PreviewContent
         {
             Kind = PreviewKind.Text,
-            Text = text,
-            EncodingName = encoding,
+            Text = TruncateAtLastNewline(bytes, text, encoding, truncated),
+            EncodingName = encodingName,
             Truncated = truncated,
             Metadata = metadata,
             Headers = headers,
         };
+    }
+
+    /// <summary>
+    /// 内容过长时截断到最后一个完整行，再补一句提示。
+    /// <para>
+    /// 必须先按字节找换行、再用同一个编码重新解码这一段：GB18030 / GBK 是多字节编码，
+    /// 字节下标和字符下标对不上，拿字节下标直接切字符串会切出半个汉字。
+    /// </para>
+    /// <para>
+    /// （原来这里写的是 IndexOf(bytes, '\n', bytes.Length - 1)，只从最后一个字节往后找，
+    /// 除非文件恰好以换行结尾，否则永远找不到，截断提示也就永远不出现。）
+    /// </para>
+    /// </summary>
+    internal static string TruncateAtLastNewline(byte[] bytes, string text, Encoding encoding, bool truncated)
+    {
+        if (!truncated)
+        {
+            return text;
+        }
+
+        int cut = Array.LastIndexOf(bytes, (byte)'\n');
+
+        if (cut > 0)
+        {
+            text = encoding.GetString(bytes, 0, cut + 1);
+        }
+
+        return text + Environment.NewLine + "...（内容过长，已截断）";
     }
 
     private static async Task<string?> LoadHexDumpAsync(StorageService service, string key, CancellationToken ct)
@@ -340,11 +363,12 @@ public static class PreviewLoader
         return sb.ToString();
     }
 
-    private static (string Text, string Encoding) Decode(byte[] data)
+    private static (string Text, string EncodingName, Encoding Encoding) Decode(byte[] data)
     {
         try
         {
-            return (new UTF8Encoding(false, true).GetString(data), "UTF-8");
+            var utf8 = new UTF8Encoding(false, true);
+            return (utf8.GetString(data), "UTF-8", utf8);
         }
         catch (DecoderFallbackException)
         {
@@ -360,7 +384,7 @@ public static class PreviewLoader
 
                 if (!LooksBinary(Encoding.UTF8.GetBytes(text)))
                 {
-                    return (text, name);
+                    return (text, name, encoding);
                 }
             }
             catch (Exception ex) when (ex is ArgumentException or DecoderFallbackException)
@@ -369,6 +393,6 @@ public static class PreviewLoader
             }
         }
 
-        return (Encoding.Latin1.GetString(data), "ISO-8859-1");
+        return (Encoding.Latin1.GetString(data), "ISO-8859-1", Encoding.Latin1);
     }
 }

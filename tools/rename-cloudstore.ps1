@@ -1,4 +1,4 @@
-# 一次性改名脚本：命名空间 R2Manager.* -> CloudStore.*，R2Settings -> StorageSettings，R2Service -> StorageService
+﻿# 一次性改名脚本：命名空间 R2Manager.* -> CloudStore.*，R2Settings -> StorageSettings，R2Service -> StorageService
 # 注意：不动 SecretProtector 的 entropy（"R2Manager.v1.secret"）与配置目录名（%APPDATA%\R2Manager），
 #      否则用户已保存的密钥将无法解密、配置会丢失。
 $ErrorActionPreference = 'Stop'

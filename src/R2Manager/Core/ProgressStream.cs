@@ -19,7 +19,9 @@ internal sealed class ProgressStream : Stream
     private readonly Stream _inner;
     private readonly Action<long> _onRead;
     private long _count;
-    private long _reported;
+
+    /// <summary>读到的最高位置，用来判断「是不是在重读同一段」。</summary>
+    private long _highWater;
 
     public ProgressStream(Stream inner, Action<long> onRead)
     {
@@ -27,7 +29,7 @@ internal sealed class ProgressStream : Stream
         _onRead = onRead;
     }
 
-    /// <summary>已累计读取的字节数（用于补报位置，不受回退影响）。</summary>
+    /// <summary>已上报的字节数（= 载荷推进到的最高位置）。</summary>
     public long TotalRead => Interlocked.Read(ref _count);
 
     public override bool CanRead => _inner.CanRead;
@@ -52,7 +54,7 @@ internal sealed class ProgressStream : Stream
 
         if (read > 0)
         {
-            Report();
+            Report(read);
         }
 
         return read;
@@ -74,53 +76,48 @@ internal sealed class ProgressStream : Stream
 
         if (read > 0)
         {
-            Report();
+            Report(read);
         }
 
         return read;
     }
 
-    private void Report()
+    /// <summary>
+    /// 上报读到的字节。
+    /// <para>
+    /// 可定位的流按「位置最高水位」算，而不是按每次读取的增量累加：
+    /// SDK 有可能先把载荷整段读一遍算哈希，再 Seek 回 0 正式发送。
+    /// 按增量累加的话，同一段字节会被上报两次，界面上进度直接冲到 200%。
+    /// 改用最高水位后，单遍读取的结果完全不变，重读时也不会重复计数。
+    /// </para>
+    /// </summary>
+    private void Report(int read)
     {
         if (_inner.CanSeek)
         {
             long position = _inner.Position;
 
-            if (position < _reported)
+            if (position <= _highWater)
             {
-                // 回退后重新计，避免把 SDK 的预读算进真实进度
-                _reported = position;
+                // 回退重读同一段，不重复计入。
                 return;
             }
 
-            long delta = position - _reported;
-            _reported = position;
+            long delta = position - _highWater;
+            _highWater = position;
 
-            if (delta > 0)
-            {
-                Interlocked.Add(ref _count, delta);
-                _onRead(delta);
-            }
-
+            Interlocked.Add(ref _count, delta);
+            _onRead(delta);
             return;
         }
 
-        Interlocked.Add(ref _count, 1);
-        _onRead(1);
+        // 不可定位的流拿不到位置，只能按这次实际读到的字节数累加。
+        // 以前固定上报 1 字节，进度会慢到几乎不动。
+        Interlocked.Add(ref _count, read);
+        _onRead(read);
     }
 
-    public override long Seek(long offset, SeekOrigin origin)
-    {
-        long position = _inner.Seek(offset, origin);
-
-        // SDK 算完哈希会回退到起点重新发送，这里重置进度基准。
-        if (position < _reported)
-        {
-            _reported = position;
-        }
-
-        return position;
-    }
+    public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
 
     public override void SetLength(long value) => throw new NotSupportedException();
 

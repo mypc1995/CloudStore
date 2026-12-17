@@ -21,6 +21,19 @@ public static class MultipartUploader
     private const int MaxParts = 10_000;
     private const int MaxAttempts = 3;
 
+    /// <summary>
+    /// 这个请求要不要用「未签名载荷」（UNSIGNED-PAYLOAD）。
+    /// <para>
+    /// R2 / OSS / COS 走 HTTPS 时关掉载荷签名即可，SDK 不会去算 payload SHA256。
+    /// 但 SDK 明确禁止「未签名载荷 + 明文传输」——也就是 http:// 的端点一旦带上
+    /// DisablePayloadSigning，直接抛 AmazonClientException 拒绝发送。
+    /// 而自建存储（本地 MinIO 之类）默认就是 http://，所以明文时必须让 SDK
+    /// 正常算载荷哈希，否则整个上传根本发不出去。
+    /// </para>
+    /// </summary>
+    private static bool CanUseUnsignedPayload(StorageService service) =>
+        service.Endpoint.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
     public static async Task<UploadResult> UploadAsync(
         StorageService service,
         string localPath,
@@ -86,7 +99,8 @@ public static class MultipartUploader
         {
             BucketName = service.Bucket,
             // R2 不实现流式 SigV4，逐个请求关掉载荷签名（客户端配置里没有这个开关）。
-            DisablePayloadSigning = true,
+            // 但明文端点不能这么干，SDK 会直接拒绝发送。
+            DisablePayloadSigning = CanUseUnsignedPayload(service),
             Key = key,
             InputStream = stream,
             ContentType = contentType,
@@ -183,7 +197,7 @@ public static class MultipartUploader
                                         PartNumber = partNumber,
                                         InputStream = new MemoryStream(buffer, 0, filled, false),
                                         PartSize = filled,
-                                        DisablePayloadSigning = true,
+                                        DisablePayloadSigning = CanUseUnsignedPayload(service),
                                     }, token).ConfigureAwait(false);
 
                                 parts[partNumber - 1] = new PartETag

@@ -1,4 +1,4 @@
-# 从 Windows 凭据管理器里取出 GitHub Desktop 存的 OAuth 令牌。
+﻿# 从 Windows 凭据管理器里取出 GitHub Desktop 存的 OAuth 令牌。
 #
 # 只用于本机向 GitHub 建仓 / 推送，绝不打印明文：
 # 成功时把令牌写进 .git-credentials（受 .gitignore 保护）或者直接返回给调用方。

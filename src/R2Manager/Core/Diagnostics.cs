@@ -180,7 +180,8 @@ public static class Diagnostics
         sb.AppendLine();
     }
 
-    private static void AppendConfiguration(StringBuilder sb, StorageSettings? settings)    {
+    private static void AppendConfiguration(StringBuilder sb, StorageSettings? settings)
+    {
         sb.AppendLine("— 当前配置（不含任何密钥）—");
 
         if (settings is null)

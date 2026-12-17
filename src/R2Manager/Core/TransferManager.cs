@@ -156,11 +156,14 @@ public sealed class TransferItem : INotifyPropertyChanged
         _lastPercent = percent;
         UpdateSpeed(now);
 
-        Raise(nameof(Transferred));
-        Raise(nameof(Percent));
-        Raise(nameof(ProgressText));
-        Raise(nameof(SpeedText));
-        Raise(nameof(EtaText));
+        // 一次进度变化要刷新好几个属性，但每个属性单独 Post 一次的话，
+        // UI 线程上会积压一串回调。合并成一次投递。
+        RaiseAll(
+            nameof(Transferred),
+            nameof(Percent),
+            nameof(ProgressText),
+            nameof(SpeedText),
+            nameof(EtaText));
     }
 
     private void UpdateSpeed(long now)
@@ -232,6 +235,28 @@ public sealed class TransferItem : INotifyPropertyChanged
         Ui.Post(_ => OnPropertyChanged(name), null);
     }
 
+    /// <summary>一次投递里抛多个属性变更通知，避免每个属性排一个 UI 回调。</summary>
+    private void RaiseAll(params string[] names)
+    {
+        if (Ui is null)
+        {
+            foreach (string name in names)
+            {
+                OnPropertyChanged(name);
+            }
+
+            return;
+        }
+
+        Ui.Post(_ =>
+        {
+            foreach (string name in names)
+            {
+                OnPropertyChanged(name);
+            }
+        }, null);
+    }
+
     private void OnPropertyChanged(string? name)
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name ?? string.Empty));
@@ -249,6 +274,7 @@ public sealed class TransferManager : IDisposable
     private Task? _loop;
     private int _maxConcurrency = 3;
     private int _running;
+    private bool _disposed;
 
     private TransferManager()
     {
@@ -282,12 +308,38 @@ public sealed class TransferManager : IDisposable
         {
             lock (_sync)
             {
-                return new TransferStats(
-                    _running,
-                    _all.Count(i => i.State == TransferState.Waiting),
-                    _all.Count(i => i.State == TransferState.Completed),
-                    _all.Count(i => i.State == TransferState.Failed),
-                    _all.Count(i => i.State == TransferState.Canceled));
+                // 一趟扫完统计五类状态。
+                // 以前是四次带谓词的 Count，每次都要把整个队列走一遍，
+                // 传输任务多的时候每次刷新都要扫四趟。
+                int running = 0;
+                int waiting = 0;
+                int completed = 0;
+                int failed = 0;
+                int canceled = 0;
+
+                foreach (TransferItem item in _all)
+                {
+                    switch (item.State)
+                    {
+                        case TransferState.Running:
+                            running++;
+                            break;
+                        case TransferState.Waiting:
+                            waiting++;
+                            break;
+                        case TransferState.Completed:
+                            completed++;
+                            break;
+                        case TransferState.Failed:
+                            failed++;
+                            break;
+                        case TransferState.Canceled:
+                            canceled++;
+                            break;
+                    }
+                }
+
+                return new TransferStats(running, waiting, completed, failed, canceled);
             }
         }
     }
@@ -394,6 +446,10 @@ public sealed class TransferManager : IDisposable
         {
             // 正常退出
         }
+        catch (ObjectDisposedException)
+        {
+            // 退出过程中信号量被释放，忽略
+        }
     }
 
     private async Task RunAsync(TransferItem item)
@@ -440,9 +496,19 @@ public sealed class TransferManager : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
         CancelAll();
         _shutdown.Cancel();
-        _shutdown.Dispose();
-        _signal.Dispose();
+
+        // 这里不释放 _signal 和 _shutdown：
+        // 调度协程可能正阻塞在 WaitAsync 上，强行 Dispose 会让它抛 ObjectDisposedException，
+        // 变成一条没人接的异常，反而把「正常退出」变成「退出时报错」。
+        // 这两个对象是进程级长生命周期的，交给 GC 回收即可。
     }
 }

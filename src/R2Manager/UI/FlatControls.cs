@@ -26,13 +26,13 @@ internal sealed class FlatTextBox : UserControl
             true);
 
         BackColor = UiEx.Surface;
-        Font = new Font("Microsoft YaHei UI", 9.5F);
+        Font = UiEx.GetFont(9.5F);
 
         _inner = new TextBox
         {
             BorderStyle = BorderStyle.None,
             BackColor = UiEx.Surface,
-            Font = new Font("Microsoft YaHei UI", 9.5F),
+            Font = UiEx.GetFont(9.5F),
             UseSystemPasswordChar = password,
             TextAlign = HorizontalAlignment.Left,
         };
@@ -174,7 +174,7 @@ internal sealed class FlatCheckBox : Control
 
         Text = text;
         BackColor = Color.Transparent;
-        Font = new Font("Microsoft YaHei UI", 8.5F);
+        Font = UiEx.GetFont(8.5F);
         ForeColor = UiEx.TextMuted;
         Cursor = Cursors.Hand;
         Size = new Size(Math.Max(24, TextRenderer.MeasureText(text, Font, Size.Empty,
@@ -295,6 +295,8 @@ internal sealed class FlatComboBox : Control
 
     private readonly TextBox _inner;
     private readonly List<string> _items = new();
+    private ContextMenuStrip? _menu;
+    private readonly ToolTip _tip = new() { AutoPopDelay = 200, InitialDelay = 150 };
     private int _selectedIndex = -1;
     private bool _hover;
     private bool _arrowHover;
@@ -312,7 +314,7 @@ internal sealed class FlatComboBox : Control
             true);
 
         BackColor = UiEx.Surface;
-        Font = new Font("Microsoft YaHei UI", 9.5F);
+        Font = UiEx.GetFont(9.5F);
         ForeColor = UiEx.TextMain;
         Cursor = Cursors.IBeam;
         TabStop = true;
@@ -324,7 +326,7 @@ internal sealed class FlatComboBox : Control
             BorderStyle = BorderStyle.None,
             BackColor = UiEx.Surface,
             ForeColor = UiEx.TextMain,
-            Font = new Font("Microsoft YaHei UI", 9.5F),
+            Font = UiEx.GetFont(9.5F),
             TextAlign = HorizontalAlignment.Left,
         };
 
@@ -591,18 +593,17 @@ internal sealed class FlatComboBox : Control
     {
         if (_items.Count == 0)
         {
-            new ToolTip().SetToolTip(this, AllowsFreeText
+            _tip.SetToolTip(this, AllowsFreeText
                 ? "还没有候选桶，直接键入桶名称即可"
                 : "暂无可选项");
             return;
         }
 
-        var menu = new ContextMenuStrip
-        {
-            Renderer = new ToolStripProfessionalRenderer(new FlatMenuColors()),
-            Font = new Font("Microsoft YaHei UI", 9F),
-            ShowImageMargin = false,
-        };
+        // 菜单复用同一个实例。
+        // 以前每次展开都 new 一个 ContextMenuStrip：菜单本身不会被自动回收，
+        // 连同它的渲染器一起留在内存里，弹得越多攒得越多。
+        ContextMenuStrip menu = EnsureMenu();
+        menu.Items.Clear();
 
         for (int i = 0; i < _items.Count; i++)
         {
@@ -620,6 +621,38 @@ internal sealed class FlatComboBox : Control
         }
 
         menu.Show(PointToScreen(new Point(0, Height)));
+    }
+
+    private ContextMenuStrip EnsureMenu()
+    {
+        if (_menu is not null)
+        {
+            return _menu;
+        }
+
+        _menu = new ContextMenuStrip
+        {
+            Renderer = new ToolStripProfessionalRenderer(new FlatMenuColors()),
+            Font = UiEx.GetFont(9F),
+            ShowImageMargin = false,
+        };
+
+        return _menu;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _menu?.Dispose();
+            _menu = null;
+
+            // 提示与菜单都是不会被终结器回收的 Component，
+            // 控件销毁时必须一并释放，否则原生句柄会一直留着。
+            _tip.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 
     private sealed class FlatMenuColors : ProfessionalColorTable

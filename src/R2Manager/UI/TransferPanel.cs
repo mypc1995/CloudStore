@@ -37,7 +37,7 @@ internal sealed class TransferPanel : Panel
             OwnerDraw = true,
             BackColor = UiEx.Surface,
             SmallImageList = UiIcons.List,
-            Font = new Font("Microsoft YaHei UI", 9F),
+            Font = UiEx.GetFont(9F),
         };
 
         _list.Columns.Add("名称", 340);
@@ -110,7 +110,7 @@ internal sealed class TransferPanel : Panel
         header.Resize += (_, _) => PositionHeader();
         PositionHeader();
 
-        var menu = new ContextMenuStrip { Font = new Font("Microsoft YaHei UI", 9F) };
+        var menu = new ContextMenuStrip { Font = UiEx.GetFont(9F) };
 
         var menuCancel = new ToolStripMenuItem("取消该任务");
         menuCancel.Click += (_, _) => CancelSelected();
@@ -153,7 +153,7 @@ internal sealed class TransferPanel : Panel
             TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = UiEx.TextMuted,
             BackColor = UiEx.Surface,
-            Font = new Font("Microsoft YaHei UI", 9F),
+            Font = UiEx.GetFont(9F),
         };
 
         _list.MouseDown += (_, _) => DismissHint();
@@ -313,9 +313,13 @@ internal sealed class TransferPanel : Panel
             return;
         }
 
+        // 先把当前队列的 id 收成集合，再逐行比对。
+        // 以前每个已存在的行都要把整个队列 All(...) 一遍，任务一多就是平方级。
+        var alive = new HashSet<Guid>(_manager.Items.Select(i => i.Id));
+
         foreach (var pair in _map.ToArray())
         {
-            if (_manager.Items.All(i => i.Id != pair.Key))
+            if (!alive.Contains(pair.Key))
             {
                 _list.Items.Remove(pair.Value);
                 _map.Remove(pair.Key);
@@ -444,7 +448,7 @@ internal sealed class TransferPanel : Panel
             text += "　剩余 " + item.EtaText.Replace("剩余 ", string.Empty);
         }
 
-        TextRenderer.DrawText(g, text, new Font("Microsoft YaHei UI", 8.5F), bounds, UiEx.TextMuted,
+        TextRenderer.DrawText(g, text, UiEx.GetFont(8.5F), bounds, UiEx.TextMuted,
             TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
     }
 

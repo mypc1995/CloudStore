@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet('settings', 'about')]
     [string] $Mode = 'settings',
 

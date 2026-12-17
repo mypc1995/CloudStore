@@ -143,11 +143,10 @@ public static class SettingsStore
         string json = JsonSerializer.Serialize(copy, JsonOptions);
         File.WriteAllText(temp, json);
 
-        if (File.Exists(target))
-        {
-            File.Delete(target);
-        }
-
-        File.Move(temp, target);
+        // 直接覆盖移动。
+        // 以前是「先 File.Delete 再 File.Move」，两步之间存在一个「配置文件不存在」的窗口，
+        // 正好在这时断电或进程被杀，用户的配置（含密钥）就没了。
+        // overwrite 走的是同卷替换，没有这个空窗。
+        File.Move(temp, target, overwrite: true);
     }
 }
