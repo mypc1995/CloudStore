@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -110,6 +111,9 @@ internal static class UiEx
     private static Icon? _appIcon;
     private static byte[]? _icoBytes;
 
+    /// <summary>正在使用中的窗口图标句柄，按窗口存；窗口关闭时释放。</summary>
+    private static readonly ConditionalWeakTable<Form, IconHandles> LiveIcons = new();
+
     /// <summary>读取嵌入的 app.ico 原始字节。</summary>
     private static byte[]? IcoBytes
     {
@@ -192,18 +196,64 @@ internal static class UiEx
                 _ = SendMessage(form.Handle, WM_SETICON, new IntPtr(ICON_BIG), lh);
             }
         }
-        finally
+        catch (Exception)
         {
-            // SendMessage 只是把句柄交出去，系统自己会复制一份，这里必须自己销毁，
-            // 否则每次重建窗口都漏一个 GDI 句柄。
-            if (largeHandle is { } l && l != (smallHandle ?? IntPtr.Zero))
+            // 图标只是外观问题，设置失败不该让窗口起不来。
+        }
+
+        // WM_SETICON **不会**复制图标句柄：窗口会一直拿着它用。
+        // 以前这里是发完就 DestroyIcon，窗口拿到的就是个悬空句柄——
+        // 标题栏的图标会变成旧图残影或空白（换图标后尤其明显）。
+        // 正确做法是留到窗口关闭再释放。
+        var handles = new IconHandles(smallHandle, largeHandle);
+
+        if (LiveIcons.TryGetValue(form, out IconHandles? previous))
+        {
+            previous.Dispose();
+        }
+
+        LiveIcons.Add(form, handles);
+
+        form.FormClosed += (_, _) =>
+        {
+            if (LiveIcons.TryGetValue(form, out IconHandles? live))
             {
-                _ = DestroyIcon(l);
+                live.Dispose();
+                LiveIcons.Remove(form);
+            }
+        };
+    }
+
+    /// <summary>窗口正在使用的图标句柄，窗口关闭时统一释放。</summary>
+    private sealed class IconHandles : IDisposable
+    {
+        private readonly IntPtr _small;
+        private readonly IntPtr _big;
+        private bool _disposed;
+
+        public IconHandles(IntPtr? small, IntPtr? big)
+        {
+            _small = small ?? IntPtr.Zero;
+            _big = big ?? IntPtr.Zero;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
             }
 
-            if (smallHandle is { } s)
+            _disposed = true;
+
+            if (_big != IntPtr.Zero && _big != _small)
             {
-                _ = DestroyIcon(s);
+                _ = DestroyIcon(_big);
+            }
+
+            if (_small != IntPtr.Zero)
+            {
+                _ = DestroyIcon(_small);
             }
         }
     }
