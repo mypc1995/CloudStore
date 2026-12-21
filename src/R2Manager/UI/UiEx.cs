@@ -210,6 +210,7 @@ internal static class UiEx
         if (LiveIcons.TryGetValue(form, out IconHandles? previous))
         {
             previous.Dispose();
+            LiveIcons.Remove(form);
         }
 
         LiveIcons.Add(form, handles);
