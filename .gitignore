@@ -36,3 +36,4 @@ desktop.ini
 # 根目录这份是 app.ico 的重复副本（当初手工上传时留下的），
 # 真正的图标源文件在 src\R2Manager\app.ico
 /上传logo.ico
+/S3-OSS-Upload-Logo.ico
